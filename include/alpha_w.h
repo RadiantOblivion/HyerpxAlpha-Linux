@@ -46,8 +46,8 @@ class headset {
 
   ~headset() { hid_exit(); }
 
-  void read(unsigned char* buffer) {
-    hid_read_timeout(handle.get(), buffer, 32, 1000);
+  int read(unsigned char* buffer) {
+    return hid_read_timeout(handle.get(), buffer, 32, 1000);
   }
 
   void send_command(commands cmd) {

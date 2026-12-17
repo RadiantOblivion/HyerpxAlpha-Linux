@@ -1,7 +1,12 @@
 #include "hyperxApp.h"
 
-#include <cstdlib>
+#include <glib.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#include <wx/filename.h>
+#include <wx/stdpaths.h>
+
+#include <cstdlib>
 
 #include "hyperxFrame.h"
 
@@ -10,17 +15,29 @@ hyperxApp::hyperxApp(bool systray, bool debug) : systray(systray), debug(debug) 
 hyperxApp::~hyperxApp() {}
 
 bool hyperxApp::OnInit() {
+  // Match hyperx-alpha.desktop so Wayland compositors (e.g. KWin) map the app icon
+  SetAppName(_T("hyperx-alpha"));
+  SetClassName(_T("hyperx-alpha"));
+  g_set_prgname("hyperx-alpha");
+
   wxImage::AddHandler(new wxPNGHandler);
 
   // Find asset directory: check next to binary first, then /usr/share/hyperx/
-  char* resolved_path = realpath(argv[0], nullptr);
-  wxString runDir(resolved_path);
-  free(resolved_path);
-  runDir.erase(runDir.end() - 6, runDir.end());
+  wxString runDir;
+  char* resolved_path = realpath("/proc/self/exe", nullptr);
+  if (resolved_path != nullptr) {
+    runDir = wxFileName::FileName(wxString::FromUTF8(resolved_path))
+                 .GetPathWithSep();
+    free(resolved_path);
+  } else {
+    runDir = wxFileName::FileName(wxStandardPaths::Get().GetExecutablePath())
+                 .GetPathWithSep();
+  }
 
   struct stat st;
   wxString shareDir = "/usr/share/hyperx/";
-  if (stat((runDir + "img/hyperx.png").mb_str(), &st) != 0 &&
+  if ((runDir.IsEmpty() ||
+       stat((runDir + "img/hyperx.png").mb_str(), &st) != 0) &&
       stat((shareDir + "img/hyperx.png").mb_str(), &st) == 0) {
     runDir = shareDir;
   }

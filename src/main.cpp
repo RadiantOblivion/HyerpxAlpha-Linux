@@ -14,7 +14,7 @@ int main(int argc, char* argv[]) {
       debug = true;
     else {
       std::cout << "HyperX Alpha Help" << std::endl;
-      std::cout << "  --systray  Start with legacy systray support" << std::endl;
+      std::cout << "  --systray  Start in the system tray" << std::endl;
       std::cout << "  --debug    Print HID packet data to stdout" << std::endl;
       return 0;
     }

@@ -10,6 +10,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(PkgConfig REQUIRED)
 find_package(wxWidgets REQUIRED COMPONENTS core base)
+pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)
+pkg_check_modules(GDK_PIXBUF REQUIRED IMPORTED_TARGET gdk-pixbuf-2.0)
+pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0)
 
 # First try the official CMake config for hidapi, then fall back to pkg-config
 find_package(hidapi CONFIG QUIET)
@@ -42,8 +45,15 @@ add_executable(Hyperx
   src/hyperxFrame.cpp
   src/SwitchCtrl.cpp
   src/dialog.cpp
+  src/TrayIcon.cpp
 )
 
-target_link_libraries(Hyperx PRIVATE hidapi::hidapi ${wxWidgets_LIBRARIES})
+target_link_libraries(Hyperx PRIVATE
+  hidapi::hidapi
+  ${wxWidgets_LIBRARIES}
+  PkgConfig::GIO
+  PkgConfig::GDK_PIXBUF
+  PkgConfig::GTK3
+)
 target_include_directories(Hyperx PRIVATE ${CMAKE_SOURCE_DIR}/include ${wxWidgets_INCLUDE_DIRS})
 

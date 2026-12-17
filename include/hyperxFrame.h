@@ -1,7 +1,6 @@
 #ifndef __HYPERXFRAME_H
 #define __HYPERXFRAME_H
 
-#include <wx/taskbar.h>
 #include <wx/wx.h>
 
 #include <atomic>
@@ -10,6 +9,7 @@
 #include <thread>
 
 #include "SwitchCtrl.h"
+#include "TrayIcon.h"
 #include "alpha_w.h"
 
 // main window
@@ -24,10 +24,8 @@ class hyperxFrame : public wxFrame {
   bool useTray = false;
   bool debug = false;
   // Main layout
-  std::unique_ptr<wxTaskBarIcon> taskBarIcon;
+  std::unique_ptr<TrayIcon> trayIcon;
   bool taskAvailable = false;
-  wxMenu* taskMenu;
-  wxIcon wicon;
   wxButton* quitButton;
   wxButton* hideButton;
   wxString m_runDir;
@@ -44,31 +42,33 @@ class hyperxFrame : public wxFrame {
 
   // headset data
   std::unique_ptr<headset> m_headset;
-  sleep_time sleep;
-  connection_status status;
-  unsigned int battery;
+  sleep_time sleep = sleep_time::S10;
+  connection_status status = connection_status::DISCONNECTED;
+  unsigned int battery = 0;
   bool micMuted = false;
   bool charging = false;
-  bool voice;
-  bool mic_monitor;
-  unsigned long identifier;
+  bool voice = false;
+  bool mic_monitor = false;
+  unsigned long identifier = 0;
   const wxArrayString choices = {_T("10 Minutes"), _T("20 Minutes"),
                                  _T("30 Minutes")};
 
   // callback functions for controls
   void createFrame();
   void setTaskIcon();
+  void toggleWindow();
+  void showWindowFromTray();
+  void hideWindowToTray();
   void onConnect();
   void onDisconnect();
-  void showWindow(wxTaskBarIconEvent&);
-  void showMenu(wxTaskBarIconEvent&);
   void sleepChoice(wxCommandEvent&);
   void voiceSwitch(wxCommandEvent&);
   void micSwitch(wxCommandEvent&);
   void quit(wxCommandEvent&);
 
-  // timer Event 5 seconds
+  // timer Event
   std::unique_ptr<wxTimer> timer;
+  std::unique_ptr<wxTimer> settingsTimer;
   void on_timer(wxTimerEvent&);
 
   // read loop for headset

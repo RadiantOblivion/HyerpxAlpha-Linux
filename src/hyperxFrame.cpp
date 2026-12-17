@@ -1,7 +1,13 @@
 #include "hyperxFrame.h"
 
+#include <gtk/gtk.h>
 #include <sys/stat.h>
 #include <wx/stdpaths.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <cstring>
 
 #include "dialog.h"
 #include "hyperxApp.h"
@@ -10,17 +16,22 @@ hyperxFrame::hyperxFrame(const wxChar* title, const wxPoint& pos,
                          const wxSize& size, const wxChar* runDir, wxApp* app,
                          bool useTray, bool debug)
     : wxFrame(nullptr, wxID_ANY, title, pos, size),
-      m_headset(std::make_unique<headset>()),
-      m_runDir(runDir),
-      running(true),
       app(app),
       useTray(useTray),
-      debug(debug) {
+      debug(debug),
+      m_runDir(runDir),
+      m_headset(std::make_unique<headset>()),
+      running(true) {
   if (!m_headset->init()) {
-    dialog* error =
-        new dialog(_T("HyperX Cloud Alpha Unavailable"), wxDefaultPosition,
-                   wxSize(440, 150), m_runDir + _T("img/poweredOff.png"));
+    dialog error(_T("HyperX Cloud Alpha Unavailable"), wxDefaultPosition,
+                 wxSize(440, 150), m_runDir + _T("img/poweredOff.png"));
+    error.ShowModal();
     throw std::runtime_error("Failed to initialize headset");
+  }
+
+  wxIcon appIcon(m_runDir + _T("img/hyperx.png"), wxBITMAP_TYPE_PNG);
+  if (appIcon.IsOk()) {
+    SetIcon(appIcon);
   }
 
   t = std::thread(&hyperxFrame::read_loop, this);
@@ -28,19 +39,28 @@ hyperxFrame::hyperxFrame(const wxChar* title, const wxPoint& pos,
   timer = std::make_unique<wxTimer>();
   timer->Bind(wxEVT_TIMER, &hyperxFrame::on_timer, this);
 
-  if (wxTaskBarIcon::IsAvailable() && useTray) {
-    taskAvailable = true;
-    taskBarIcon = std::make_unique<wxTaskBarIcon>();
-    taskBarIcon->Bind(wxEVT_TASKBAR_RIGHT_DOWN, &hyperxFrame::showMenu, this);
-    taskBarIcon->Bind(wxEVT_TASKBAR_LEFT_DOWN, &hyperxFrame::showWindow, this);
-    setTaskIcon();
+  if (useTray) {
+    trayIcon = std::make_unique<TrayIcon>(
+        [this]() { toggleWindow(); },
+        [this]() {
+          wxCommandEvent quitEvent;
+          quit(quitEvent);
+        },
+        [this]() { return IsShown(); });
+    if (trayIcon->init()) {
+      taskAvailable = true;
+      setTaskIcon();
+    } else {
+      trayIcon.reset();
+    }
   }
 
   createFrame();
 
   const char* xdgConfig = getenv("XDG_CONFIG_HOME");
-  wxString configDir = xdgConfig ? wxString(xdgConfig) + "/hyperx"
-                                 : wxString(wxGetHomeDir() + "/.config/hyperx");
+  wxString configDir = (xdgConfig && xdgConfig[0] != '\0')
+                           ? wxString(xdgConfig) + "/hyperx"
+                           : wxString(wxGetHomeDir() + "/.config/hyperx");
   mkdir(configDir.mb_str(), 0755);
   m_configPath = configDir + "/config";
 
@@ -53,31 +73,40 @@ void hyperxFrame::on_timer(wxTimerEvent& event) {
   m_headset->send_command(commands::PING);
 }
 
-// Left Click Taskbar
-void hyperxFrame::showWindow(wxTaskBarIconEvent& event) {
-  (IsShown()) ? this->Hide() : this->Show();
+// Toggle window visibility from tray click
+void hyperxFrame::toggleWindow() {
+  if (IsShown()) {
+    hideWindowToTray();
+  } else {
+    showWindowFromTray();
+  }
 }
 
-void hyperxFrame::showMenu(wxTaskBarIconEvent& event) {
-  enum { hOPEN = 2525, hQUIT };
-  taskMenu = new wxMenu();
-  taskMenu->Append(hOPEN, (IsShown()) ? _T("Hide") : _T("Show"), _T(""),
-                   wxITEM_NORMAL);
-  taskMenu->AppendSeparator();
-  taskMenu->Append(hQUIT, _T("Quit"), _T(""), wxITEM_NORMAL);
-  taskMenu->Bind(wxEVT_COMMAND_MENU_SELECTED, [this](wxCommandEvent& event) {
-    switch (event.GetId()) {
-      case hQUIT:
-        this->quit(event);
-        break;
-      case hOPEN:
-        (IsShown()) ? this->Hide() : this->Show();
-        break;
-      default:;
-        break;
+void hyperxFrame::showWindowFromTray() {
+  if (trayIcon) {
+    wxString token = trayIcon->takeActivationToken();
+    if (!token.IsEmpty()) {
+      setenv("XDG_ACTIVATION_TOKEN", token.utf8_str(), 1);
+      if (GtkWidget* handle = GetHandle()) {
+        gtk_window_set_startup_id(GTK_WINDOW(handle), token.utf8_str());
+      }
     }
-  });
-  taskBarIcon->PopupMenu(taskMenu);
+  }
+  if (IsIconized()) {
+    Iconize(false);
+  }
+  Show();
+  Raise();
+  if (trayIcon) {
+    trayIcon->updateMenuState();
+  }
+}
+
+void hyperxFrame::hideWindowToTray() {
+  Hide();
+  if (trayIcon) {
+    trayIcon->updateMenuState();
+  }
 }
 
 void hyperxFrame::micSwitch(wxCommandEvent& event) {
@@ -99,13 +128,20 @@ void hyperxFrame::voiceSwitch(wxCommandEvent& event) {
 void hyperxFrame::quit(wxCommandEvent& event) {
   running = false;
   m_headset->send_command(commands::PING);
-  if (timer->IsRunning()) {
+  if (settingsTimer && settingsTimer->IsRunning()) {
+    settingsTimer->Stop();
+  }
+  if (timer && timer->IsRunning()) {
     timer->Stop();
   }
-  t.join();
-  if (taskAvailable) {
-    taskBarIcon->RemoveIcon();
+  if (t.joinable()) {
+    t.join();
   }
+  if (trayIcon) {
+    trayIcon->removeIcon();
+    trayIcon.reset();
+  }
+  taskAvailable = false;
   this->Destroy();
 }
 
@@ -127,35 +163,27 @@ void hyperxFrame::sleepChoice(wxCommandEvent& event) {
 }
 
 void hyperxFrame::setTaskIcon() {
-  if (taskAvailable) {
-    if (status == connection_status::CONNECTED) {
-      switch (battery) {
-        case 0 ... 10:
-          wicon = wxIcon(wxIconLocation(m_runDir + _T("img/tray0.png")));
-          break;
-        case 11 ... 30:
-          wicon = wxIcon(wxIconLocation(m_runDir + _T("img/tray20.png")));
-          break;
-        case 31 ... 50:
-          wicon = wxIcon(wxIconLocation(m_runDir + _T("img/tray40.png")));
-          break;
-        case 51 ... 70:
-          wicon = wxIcon(wxIconLocation(m_runDir + _T("img/tray60.png")));
-          break;
-        case 71 ... 90:
-          wicon = wxIcon(wxIconLocation(m_runDir + _T("img/tray80.png")));
-          break;
-        case 91 ... 100:
-          wicon = wxIcon(wxIconLocation(m_runDir + _T("img/tray100.png")));
-          break;
-      }
-      taskBarIcon->SetIcon(wicon, std::to_string(battery * 3) +
-                                      " Hours Remaining(" +
-                                      std::to_string(battery) + "%)");
-    } else {
-      wicon = wxIcon(wxIconLocation(m_runDir + _T("img/traydc.png")));
-      taskBarIcon->SetIcon(wicon, "Power Off");
+  if (!taskAvailable || !trayIcon) {
+    return;
+  }
+  if (status == connection_status::CONNECTED) {
+    wxString iconFile = _T("img/tray100.png");
+    if (battery <= 10) {
+      iconFile = _T("img/tray0.png");
+    } else if (battery <= 30) {
+      iconFile = _T("img/tray20.png");
+    } else if (battery <= 50) {
+      iconFile = _T("img/tray40.png");
+    } else if (battery <= 70) {
+      iconFile = _T("img/tray60.png");
+    } else if (battery <= 90) {
+      iconFile = _T("img/tray80.png");
     }
+    wxString tooltip = wxString::Format(
+        _T("%u Hours Remaining (%u%%)"), battery * 3, battery);
+    trayIcon->setIcon(m_runDir + iconFile, tooltip);
+  } else {
+    trayIcon->setIcon(m_runDir + _T("img/traydc.png"), _T("Power Off"));
   }
 }
 
@@ -164,13 +192,24 @@ void hyperxFrame::createFrame() {
 
   this->Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& event) {
     if (taskAvailable) {
-      this->Hide();
+      event.Veto();
+      hideWindowToTray();
     } else {
       wxCommandEvent quitEvent;
       this->quit(quitEvent);
     }
   });
-  this->Bind(wxEVT_ICONIZE, [this](wxIconizeEvent& event) { this->Hide(); });
+  this->Bind(wxEVT_ICONIZE, [this](wxIconizeEvent& event) {
+    if (taskAvailable && event.IsIconized()) {
+      hideWindowToTray();
+    }
+  });
+  this->Bind(wxEVT_SHOW, [this](wxShowEvent& event) {
+    if (trayIcon) {
+      trayIcon->updateMenuState();
+    }
+    event.Skip();
+  });
   const auto margin = FromDIP(4);
   auto mainSizer = new wxBoxSizer(wxHORIZONTAL);
   wxPanel* panel = new wxPanel(this, wxID_ANY);
@@ -229,7 +268,7 @@ void hyperxFrame::createFrame() {
   if (taskAvailable) {
     hideButton = new wxButton(panel, wxID_ANY, _T("Minimize"));
     hideButton->Bind(wxEVT_BUTTON,
-                     [this](wxCommandEvent& event) { this->Hide(); });
+                     [this](wxCommandEvent& event) { hideWindowToTray(); });
     buttonBox->Add(hideButton, 0, wxEXPAND | wxALL, margin);
   }
 
@@ -258,11 +297,10 @@ void hyperxFrame::onConnect() {
   setTaskIcon();
 
   // Delay applying saved settings to give the headset time to initialize
-  auto settingsTimer = new wxTimer();
-  settingsTimer->Bind(wxEVT_TIMER, [this, settingsTimer](wxTimerEvent&) {
+  settingsTimer = std::make_unique<wxTimer>();
+  settingsTimer->Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
     loadAndApplySettings();
     settingsTimer->Stop();
-    delete settingsTimer;
   });
   settingsTimer->StartOnce(2000);
 
@@ -283,10 +321,19 @@ void hyperxFrame::onDisconnect() {
 }
 
 void hyperxFrame::read_loop() {
-  unsigned char buffer[32];
+  unsigned char rawBuffer[32];
   while (running) {
-    m_headset->read(buffer);
-    app->CallAfter([this, &buffer]() {
+    int bytesRead = m_headset->read(rawBuffer);
+    if (bytesRead <= 0 || !running) {
+      continue;
+    }
+    std::array<unsigned char, 32> packet{};
+    std::memcpy(packet.data(), rawBuffer, std::min(bytesRead, 32));
+    app->CallAfter([this, packet]() {
+      if (!running) {
+        return;
+      }
+      const unsigned char* buffer = packet.data();
       if (buffer[0] == 0x21 && buffer[1] == 0xbb) {
         if (debug) {
           printf("HID: %02x %02x %02x %02x %02x %02x %02x %02x\n",

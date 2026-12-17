@@ -8,11 +8,11 @@ dialog::dialog(const wxChar* title, const wxPoint& pos, const wxSize& size,
       logo(wxImage(staticImg, wxBITMAP_TYPE_PNG)) {
   dialogTimer = std::make_unique<wxTimer>();
   dialogTimer->Bind(wxEVT_TIMER,
-                    [this](wxTimerEvent& event) { this->Destroy(); });
+                    [this](wxTimerEvent& event) { this->EndModal(wxID_OK); });
   dialogTimer->Start(3000, true);
 
   this->Bind(wxEVT_CLOSE_WINDOW,
-             [this](wxCloseEvent& event) { this->Destroy(); });
+             [this](wxCloseEvent& event) { this->EndModal(wxID_OK); });
   dialogSizer = new wxBoxSizer(wxVERTICAL);
   dialogPanel = new wxPanel(this, wxID_ANY);
 
@@ -23,8 +23,6 @@ dialog::dialog(const wxChar* title, const wxPoint& pos, const wxSize& size,
 
   dialogSizer->Add(dialogPanel, 1, wxALL | wxEXPAND, 20);
   SetSizer(dialogSizer);
-
-  ShowModal();
 }
 
-dialog::~dialog() { this->Destroy(); }
+dialog::~dialog() = default;

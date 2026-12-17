@@ -104,7 +104,10 @@ wxSize wxSwitchCtrl::DoGetBestClientSize() const {
 }
 
 void wxSwitchCtrl::DoSwitch(bool state, bool sendEvent) {
-  if (state == m_bIsOn) sendEvent = false;
+  if (state == m_bIsOn) {
+    if (!sendEvent) return;
+    sendEvent = false;
+  }
 
   if (sendEvent) {
     wxCommandEvent event(wxEVT_SWITCHING, GetId());
@@ -152,8 +155,9 @@ void wxSwitchCtrl::OnAnimationTimer(wxTimerEvent& event) {
 
 void wxSwitchCtrl::OnPaint(wxPaintEvent& event) {
   wxPaintDC dc(this);
-  wxGCDC gdc(dc);
   wxSize clientSize = GetClientSize();
+  if (clientSize.x <= 0 || clientSize.y <= 0 || m_radius <= 1.0) return;
+  wxGCDC gdc(dc);
 
   wxColour slideColour = wxMixColours(m_disabledColour, m_enabledColour,
                                       (m_nCurrentUnit * 100) / m_nUnitCount);
@@ -229,7 +233,7 @@ void wxSwitchCtrl::OnMouseMove(wxMouseEvent& event) {
     else if (mousePos.x > clientSize.x)
       mousePos.x = clientSize.x;
 
-    int unitWidth = clientSize.x / m_nUnitCount;
+    int unitWidth = std::max(1, clientSize.x / m_nUnitCount);
 
     // Calculate current button unit and its position
     m_nCurrentUnit = mousePos.x / unitWidth;
